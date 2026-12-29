@@ -1,0 +1,106 @@
+
+name: Preview Environment
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: read
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  TF_IN_AUTOMATION: true
+
+jobs:
+  create-preview:
+    name: Create or Update Preview
+    if: >
+      github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+
+    runs-on: ubuntu-latest
+
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      TF_VAR_aws_region: ap-south-1
+      TF_VAR_environment_name: preview-pr-${{ github.event.pull_request.number }}
+      TF_VAR_pr_number: ${{ github.event.pull_request.number }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+
+      - name: Set environment expiry
+        run: |
+          echo "TF_VAR_expires_at=$(date -u -d '+24 hours' '+%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Initialize Terraform
+        run: |
+          terraform -chdir=terraform init -input=false \
+            -backend-config="key=preview-environments/pr-${PR_NUMBER}/terraform.tfstate"
+
+      - name: Validate Terraform
+        run: terraform -chdir=terraform validate
+
+      - name: Terraform Plan
+        run: |
+          terraform -chdir=terraform plan -input=false -out=tfplan
+
+      - name: Terraform Apply
+        run: |
+          terraform -chdir=terraform apply -input=false -auto-approve tfplan
+
+      - name: Show preview environment details
+        run: terraform -chdir=terraform output
+
+  destroy-preview:
+    name: Destroy Closed PR Environment
+    if: >
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+
+    runs-on: ubuntu-latest
+
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+
+      - name: Initialize Terraform
+        run: |
+          terraform -chdir=terraform init -input=false \
+            -backend-config="key=preview-environments/pr-${PR_NUMBER}/terraform.tfstate"
+
+      - name: Destroy preview environment
+        run: |
+          terraform -chdir=terraform destroy -input=false -auto-approve

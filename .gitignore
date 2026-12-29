@@ -19,3 +19,12 @@ __pycache__/
 
 # Reports and temporary files
 *.log
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+*.tfvars
+crash.log
