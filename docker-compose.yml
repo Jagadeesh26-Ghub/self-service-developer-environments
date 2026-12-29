@@ -1,0 +1,52 @@
+
+services:
+
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+
+
+    ports:
+      - "5000:5000"
+
+    environment:
+      ENVIRONMENT_NAME: ${ENVIRONMENT_NAME:-local-development}
+      PR_NUMBER: ${PR_NUMBER:-local}
+      EXPIRES_AT: ${EXPIRES_AT:-Not configured}
+
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: previewdb
+      DB_USER: previewuser
+      DB_PASSWORD: ${DB_PASSWORD:-local-preview-password}
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+
+    environment:
+      POSTGRES_DB: previewdb
+      POSTGRES_USER: previewuser
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-local-preview-password}
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U previewuser -d previewdb
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
